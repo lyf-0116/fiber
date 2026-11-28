@@ -19,6 +19,14 @@ func (b *JSONBinding) Bind(body []byte, out any) error {
 	return b.JSONDecoder(body, out)
 }
 
+// BindWithFields parses the request body as JSON and returns the paths it read.
+func (b *JSONBinding) BindWithFields(body []byte, out any) (Fields, error) {
+	if err := b.Bind(body, out); err != nil {
+		return Fields{}, err
+	}
+	return decodedFields(b.JSONDecoder, body), nil
+}
+
 // Reset resets the JSONBinding binder.
 func (b *JSONBinding) Reset() {
 	b.JSONDecoder = nil

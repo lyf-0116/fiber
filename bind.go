@@ -44,6 +44,13 @@ type Bind struct {
 	shouldSkipValidation  bool
 }
 
+type fieldTracking uint8
+
+const (
+	fieldsOff fieldTracking = iota
+	fieldsOn
+)
+
 // BindError source constants for BindError.Source.
 const (
 	BindSourceURI        = "uri"
@@ -236,16 +243,39 @@ func (b *Bind) Custom(name string, dest any) error {
 // Header binds the request header strings into the struct, map[string]string and map[string][]string.
 // Returns *BindError on parse failure (manual mode) or *Error with status 400 (auto-handling mode).
 func (b *Bind) Header(out any) error {
+	_, err := b.bindHeader(out, fieldsOff)
+	return err
+}
+
+func (b *Bind) headerWithFields(out any) (binder.Fields, error) {
+	return b.bindHeader(out, fieldsOn)
+}
+
+func (b *Bind) bindHeader(out any, track fieldTracking) (binder.Fields, error) {
 	bind := binder.GetFromThePool[*binder.HeaderBinding](&binder.HeaderBinderPool)
 	bind.EnableSplitting = b.ctx.App().config.EnableSplittingOnParsers
 
 	defer releasePooledBinder(&binder.HeaderBinderPool, bind)
 
-	if err := b.returnBindErr(bind.Bind(b.ctx.Request(), out), BindSourceHeader); err != nil {
-		return err
+	var (
+		fields binder.Fields
+		err    error
+	)
+	if track == fieldsOn {
+		fields, err = bind.BindWithFields(b.ctx.Request(), out)
+	} else {
+		err = bind.Bind(b.ctx.Request(), out)
+	}
+	err = b.returnBindErr(err, BindSourceHeader)
+	if err != nil {
+		return binder.Fields{}, err
 	}
 
-	return b.validateStruct(out)
+	err = b.validateStruct(out)
+	if err != nil {
+		return binder.Fields{}, err
+	}
+	return fields, nil
 }
 
 // RespHeader binds the response header strings into the struct, map[string]string and map[string][]string.
@@ -267,75 +297,178 @@ func (b *Bind) RespHeader(out any) error {
 // Returns *BindError on parse failure (manual mode) or *Error with status 400 (auto-handling mode).
 // NOTE: If your cookie is like key=val1,val2; they'll be bound as a slice if your map is map[string][]string. Else, it'll use last element of cookie.
 func (b *Bind) Cookie(out any) error {
+	_, err := b.bindCookie(out, fieldsOff)
+	return err
+}
+
+func (b *Bind) cookieWithFields(out any) (binder.Fields, error) {
+	return b.bindCookie(out, fieldsOn)
+}
+
+func (b *Bind) bindCookie(out any, track fieldTracking) (binder.Fields, error) {
 	bind := binder.GetFromThePool[*binder.CookieBinding](&binder.CookieBinderPool)
 	bind.EnableSplitting = b.ctx.App().config.EnableSplittingOnParsers
 
 	defer releasePooledBinder(&binder.CookieBinderPool, bind)
 
-	if err := b.returnBindErr(bind.Bind(&b.ctx.RequestCtx().Request, out), BindSourceCookie); err != nil {
-		return err
+	var (
+		fields binder.Fields
+		err    error
+	)
+	if track == fieldsOn {
+		fields, err = bind.BindWithFields(&b.ctx.RequestCtx().Request, out)
+	} else {
+		err = bind.Bind(&b.ctx.RequestCtx().Request, out)
+	}
+	err = b.returnBindErr(err, BindSourceCookie)
+	if err != nil {
+		return binder.Fields{}, err
 	}
 
-	return b.validateStruct(out)
+	err = b.validateStruct(out)
+	if err != nil {
+		return binder.Fields{}, err
+	}
+	return fields, nil
 }
 
 // Query binds the query string into the struct, map[string]string and map[string][]string.
 // Returns *BindError on parse failure (manual mode) or *Error with status 400 (auto-handling mode).
 func (b *Bind) Query(out any) error {
+	_, err := b.bindQuery(out, fieldsOff)
+	return err
+}
+
+func (b *Bind) queryWithFields(out any) (binder.Fields, error) {
+	return b.bindQuery(out, fieldsOn)
+}
+
+func (b *Bind) bindQuery(out any, track fieldTracking) (binder.Fields, error) {
 	bind := binder.GetFromThePool[*binder.QueryBinding](&binder.QueryBinderPool)
 	bind.EnableSplitting = b.ctx.App().config.EnableSplittingOnParsers
 
 	defer releasePooledBinder(&binder.QueryBinderPool, bind)
 
-	if err := b.returnBindErr(bind.Bind(&b.ctx.RequestCtx().Request, out), BindSourceQuery); err != nil {
-		return err
+	var (
+		fields binder.Fields
+		err    error
+	)
+	if track == fieldsOn {
+		fields, err = bind.BindWithFields(&b.ctx.RequestCtx().Request, out)
+	} else {
+		err = bind.Bind(&b.ctx.RequestCtx().Request, out)
+	}
+	err = b.returnBindErr(err, BindSourceQuery)
+	if err != nil {
+		return binder.Fields{}, err
 	}
 
-	return b.validateStruct(out)
+	err = b.validateStruct(out)
+	if err != nil {
+		return binder.Fields{}, err
+	}
+	return fields, nil
 }
 
 // JSON binds the body string into the struct.
 // Returns *BindError on parse failure (manual mode) or *Error with status 400 (auto-handling mode).
 func (b *Bind) JSON(out any) error {
+	_, err := b.bindJSON(out, fieldsOff)
+	return err
+}
+
+func (b *Bind) bindJSON(out any, track fieldTracking) (binder.Fields, error) {
 	bind := binder.GetFromThePool[*binder.JSONBinding](&binder.JSONBinderPool)
 	bind.JSONDecoder = b.ctx.App().Config().JSONDecoder
 
 	defer releasePooledBinder(&binder.JSONBinderPool, bind)
 
-	if err := b.returnBindErr(bind.Bind(b.ctx.Body(), out), BindSourceBody); err != nil {
-		return err
+	var (
+		fields binder.Fields
+		err    error
+	)
+	if track == fieldsOn {
+		fields, err = bind.BindWithFields(b.ctx.Body(), out)
+	} else {
+		err = bind.Bind(b.ctx.Body(), out)
+	}
+	err = b.returnBindErr(err, BindSourceBody)
+	if err != nil {
+		return binder.Fields{}, err
 	}
 
-	return b.validateStruct(out)
+	err = b.validateStruct(out)
+	if err != nil {
+		return binder.Fields{}, err
+	}
+	return fields, nil
 }
 
 // CBOR binds the body string into the struct.
 // Returns *BindError on parse failure (manual mode) or *Error with status 400 (auto-handling mode).
 func (b *Bind) CBOR(out any) error {
+	_, err := b.bindCBOR(out, fieldsOff)
+	return err
+}
+
+func (b *Bind) bindCBOR(out any, track fieldTracking) (binder.Fields, error) {
 	bind := binder.GetFromThePool[*binder.CBORBinding](&binder.CBORBinderPool)
 	bind.CBORDecoder = b.ctx.App().Config().CBORDecoder
 
 	defer releasePooledBinder(&binder.CBORBinderPool, bind)
 
-	if err := b.returnBindErr(bind.Bind(b.ctx.Body(), out), BindSourceBody); err != nil {
-		return err
+	var (
+		fields binder.Fields
+		err    error
+	)
+	if track == fieldsOn {
+		fields, err = bind.BindWithFields(b.ctx.Body(), out)
+	} else {
+		err = bind.Bind(b.ctx.Body(), out)
 	}
-	return b.validateStruct(out)
+	err = b.returnBindErr(err, BindSourceBody)
+	if err != nil {
+		return binder.Fields{}, err
+	}
+	err = b.validateStruct(out)
+	if err != nil {
+		return binder.Fields{}, err
+	}
+	return fields, nil
 }
 
 // XML binds the body string into the struct.
 // Returns *BindError on parse failure (manual mode) or *Error with status 400 (auto-handling mode).
 func (b *Bind) XML(out any) error {
+	_, err := b.bindXML(out, fieldsOff)
+	return err
+}
+
+func (b *Bind) bindXML(out any, track fieldTracking) (binder.Fields, error) {
 	bind := binder.GetFromThePool[*binder.XMLBinding](&binder.XMLBinderPool)
 	bind.XMLDecoder = b.ctx.App().config.XMLDecoder
 
 	defer releasePooledBinder(&binder.XMLBinderPool, bind)
 
-	if err := b.returnBindErr(bind.Bind(b.ctx.Body(), out), BindSourceBody); err != nil {
-		return err
+	var (
+		fields binder.Fields
+		err    error
+	)
+	if track == fieldsOn {
+		fields, err = bind.BindWithFields(b.ctx.Body(), out)
+	} else {
+		err = bind.Bind(b.ctx.Body(), out)
+	}
+	err = b.returnBindErr(err, BindSourceBody)
+	if err != nil {
+		return binder.Fields{}, err
 	}
 
-	return b.validateStruct(out)
+	err = b.validateStruct(out)
+	if err != nil {
+		return binder.Fields{}, err
+	}
+	return fields, nil
 }
 
 // Form binds the form into the struct, map[string]string and map[string][]string.
@@ -343,6 +476,11 @@ func (b *Bind) XML(out any) error {
 // If Content-Type is "application/x-www-form-urlencoded" or "multipart/form-data", it will bind the form values.
 // Multipart file fields are supported using *multipart.FileHeader, []*multipart.FileHeader, or *[]*multipart.FileHeader.
 func (b *Bind) Form(out any) error {
+	_, err := b.bindForm(out, fieldsOff)
+	return err
+}
+
+func (b *Bind) bindForm(out any, track fieldTracking) (binder.Fields, error) {
 	// The Content-Type is deliberately not normalized here: FormBinding.Bind opens
 	// by doing it itself, so a fold here would be a second pass over the same
 	// header. Body still folds, because it must read the media type to dispatch.
@@ -352,40 +490,96 @@ func (b *Bind) Form(out any) error {
 
 	defer releasePooledBinder(&binder.FormBinderPool, bind)
 
-	if err := b.returnBindErr(bind.Bind(&b.ctx.RequestCtx().Request, out), BindSourceBody); err != nil {
-		return err
+	var (
+		fields binder.Fields
+		err    error
+	)
+	if track == fieldsOn {
+		fields, err = bind.BindWithFields(&b.ctx.RequestCtx().Request, out)
+	} else {
+		err = bind.Bind(&b.ctx.RequestCtx().Request, out)
+	}
+	err = b.returnBindErr(err, BindSourceBody)
+	if err != nil {
+		return binder.Fields{}, err
 	}
 
-	return b.validateStruct(out)
+	err = b.validateStruct(out)
+	if err != nil {
+		return binder.Fields{}, err
+	}
+	return fields, nil
 }
 
 // URI binds the route parameters into the struct, map[string]string and map[string][]string.
 // Returns *BindError on parse failure (manual mode) or *Error with status 400 (auto-handling mode).
 func (b *Bind) URI(out any) error {
+	_, err := b.bindURI(out, fieldsOff)
+	return err
+}
+
+func (b *Bind) uriWithFields(out any) (binder.Fields, error) {
+	return b.bindURI(out, fieldsOn)
+}
+
+func (b *Bind) bindURI(out any, track fieldTracking) (binder.Fields, error) {
 	bind := binder.GetFromThePool[*binder.URIBinding](&binder.URIBinderPool)
 
 	defer releasePooledBinder(&binder.URIBinderPool, bind)
 
-	if err := b.returnBindErr(bind.Bind(b.ctx.Route().Params, b.ctx.Params, out), BindSourceURI); err != nil {
-		return err
+	var (
+		fields binder.Fields
+		err    error
+	)
+	if track == fieldsOn {
+		fields, err = bind.BindWithFields(b.ctx.Route().Params, b.ctx.Params, out)
+	} else {
+		err = bind.Bind(b.ctx.Route().Params, b.ctx.Params, out)
+	}
+	err = b.returnBindErr(err, BindSourceURI)
+	if err != nil {
+		return binder.Fields{}, err
 	}
 
-	return b.validateStruct(out)
+	err = b.validateStruct(out)
+	if err != nil {
+		return binder.Fields{}, err
+	}
+	return fields, nil
 }
 
 // MsgPack binds the body string into the struct.
 // Returns *BindError on parse failure (manual mode) or *Error with status 400 (auto-handling mode).
 func (b *Bind) MsgPack(out any) error {
+	_, err := b.bindMsgPack(out, fieldsOff)
+	return err
+}
+
+func (b *Bind) bindMsgPack(out any, track fieldTracking) (binder.Fields, error) {
 	bind := binder.GetFromThePool[*binder.MsgPackBinding](&binder.MsgPackBinderPool)
 	bind.MsgPackDecoder = b.ctx.App().Config().MsgPackDecoder
 
 	defer releasePooledBinder(&binder.MsgPackBinderPool, bind)
 
-	if err := b.returnBindErr(bind.Bind(b.ctx.Body(), out), BindSourceBody); err != nil {
-		return err
+	var (
+		fields binder.Fields
+		err    error
+	)
+	if track == fieldsOn {
+		fields, err = bind.BindWithFields(b.ctx.Body(), out)
+	} else {
+		err = bind.Bind(b.ctx.Body(), out)
+	}
+	err = b.returnBindErr(err, BindSourceBody)
+	if err != nil {
+		return binder.Fields{}, err
 	}
 
-	return b.validateStruct(out)
+	err = b.validateStruct(out)
+	if err != nil {
+		return binder.Fields{}, err
+	}
+	return fields, nil
 }
 
 // Body binds the request body into the struct, map[string]string and map[string][]string.
@@ -397,6 +591,15 @@ func (b *Bind) MsgPack(out any) error {
 // request's content type runs instead of the built-in decoder for that type.
 // If neither matches the content type, it will return an ErrUnprocessableEntity error.
 func (b *Bind) Body(out any) error {
+	_, _, err := b.bindBody(out, fieldsOff)
+	return err
+}
+
+func (b *Bind) bodyWithFields(out any) (binder.Fields, string, error) {
+	return b.bindBody(out, fieldsOn)
+}
+
+func (b *Bind) bindBody(out any, track fieldTracking) (binder.Fields, string, error) {
 	ctype := bindMediaType(&b.ctx.RequestCtx().Request.Header)
 
 	// Check custom binders
@@ -404,28 +607,36 @@ func (b *Bind) Body(out any) error {
 	for _, customBinder := range binders {
 		if slices.Contains(customBinder.MIMETypes(), ctype) {
 			if err := b.returnBindErr(customBinder.Parse(b.ctx, out), BindSourceBody); err != nil {
-				return err
+				return binder.Fields{}, "", err
 			}
-			return b.validateStruct(out)
+			if err := b.validateStruct(out); err != nil {
+				return binder.Fields{}, "", err
+			}
+			return binder.Fields{}, "", nil
 		}
 	}
 
 	// Parse body accordingly
 	switch ctype {
 	case MIMEApplicationJSON:
-		return b.JSON(out)
+		fields, err := b.bindJSON(out, track)
+		return fields, "json", err
 	case MIMEApplicationMsgPack:
-		return b.MsgPack(out)
+		fields, err := b.bindMsgPack(out, track)
+		return fields, "msgpack", err
 	case MIMETextXML, MIMEApplicationXML:
-		return b.XML(out)
+		fields, err := b.bindXML(out, track)
+		return fields, "xml", err
 	case MIMEApplicationCBOR:
-		return b.CBOR(out)
+		fields, err := b.bindCBOR(out, track)
+		return fields, "cbor", err
 	case MIMEApplicationForm, MIMEMultipartForm:
-		return b.Form(out)
+		fields, err := b.bindForm(out, track)
+		return fields, "form", err
 	}
 
 	// No suitable content type found
-	return ErrUnprocessableEntity
+	return binder.Fields{}, "", ErrUnprocessableEntity
 }
 
 type bindSource int
@@ -521,7 +732,7 @@ func (b *Bind) All(out any) error {
 
 	outElem := outVal.Elem()
 
-	sources := make([]func(any) error, 0, 5)
+	sources := make([]allBindSource, 0, 5)
 	customPrecedence, err := getBindingPrecedence(outElem.Type())
 	if err != nil {
 		// Note: A malformed binding_source tag is a programmer error, not a client error.
@@ -534,70 +745,65 @@ func (b *Bind) All(out any) error {
 		for _, source := range customPrecedence {
 			switch source {
 			case sourceURI:
-				sources = append(sources, b.URI)
+				sources = append(sources, sourceWithTag("uri", b.uriWithFields))
 			case sourceBody:
 				hasBody, err := b.hasBodySource()
 				if err != nil {
 					return err
 				}
 				if hasBody {
-					sources = append(sources, b.Body)
+					sources = append(sources, b.bodyWithFields)
 				}
 			case sourceQuery:
-				sources = append(sources, b.Query)
+				sources = append(sources, sourceWithTag("query", b.queryWithFields))
 			case sourceHeader:
-				sources = append(sources, b.Header)
+				sources = append(sources, sourceWithTag("header", b.headerWithFields))
 			case sourceCookie:
-				sources = append(sources, b.Cookie)
+				sources = append(sources, sourceWithTag("cookie", b.cookieWithFields))
 			}
 		}
 	} else {
 		// Precedence: URL Params -> Body -> Query -> Headers -> Cookies
-		sources = append(sources, b.URI)
+		sources = append(sources, sourceWithTag("uri", b.uriWithFields))
 
 		hasBody, err := b.hasBodySource()
 		if err != nil {
 			return err
 		}
 		if hasBody {
-			sources = append(sources, b.Body)
+			sources = append(sources, b.bodyWithFields)
 		}
-		sources = append(sources, b.Query, b.Header, b.Cookie)
+		sources = append(sources,
+			sourceWithTag("query", b.queryWithFields),
+			sourceWithTag("header", b.headerWithFields),
+			sourceWithTag("cookie", b.cookieWithFields),
+		)
 	}
 
 	prevSkip := b.shouldSkipValidation
 	b.shouldSkipValidation = true
 
-	// TODO: Create WithOverrideEmptyValues
-	// Bind from each source, but only update unset fields
-	for _, bindFunc := range sources {
-		tempStruct := reflect.New(outElem.Type()).Interface()
-		if err := bindFunc(tempStruct); err != nil {
+	scratch := reflect.New(outElem.Type()).Elem()
+	scratch.Set(outElem)
+	claimed := make(map[string]struct{})
+	claimNonZeroFields(scratch, claimed)
+
+	for _, source := range sources {
+		tempStruct := reflect.New(outElem.Type())
+		fields, tag, err := source(tempStruct.Interface())
+		if err != nil {
 			b.shouldSkipValidation = prevSkip
 			return err
 		}
 
-		tempStructVal := reflect.ValueOf(tempStruct).Elem()
-		mergeStruct(outElem, tempStructVal)
+		mergeBoundSource(scratch, tempStruct.Elem(), fields, tag, claimed)
 	}
 
 	b.shouldSkipValidation = prevSkip
-	return b.returnErr(b.validateStruct(out))
-}
-
-func mergeStruct(dst, src reflect.Value) {
-	dstFields := dst.NumField()
-	for i := range dstFields {
-		dstField := dst.Field(i)
-		srcField := src.Field(i)
-
-		// Skip if the destination field is already set.
-		// Use reflect.Value.IsZero() directly to avoid Interface() boxing
-		// and reflect.ValueOf() overhead — saves ~12 allocs/op on Bind.All().
-		if dstField.IsZero() {
-			if dstField.CanSet() && srcField.IsValid() {
-				dstField.Set(srcField)
-			}
-		}
+	if err := b.returnErr(b.validateStruct(scratch.Addr().Interface())); err != nil {
+		return err
 	}
+
+	outElem.Set(scratch)
+	return nil
 }

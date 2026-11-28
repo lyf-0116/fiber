@@ -45,6 +45,16 @@ func (*FormBinding) Name() string {
 
 // Bind parses the request body and returns the result.
 func (b *FormBinding) Bind(req *fasthttp.Request, out any) error {
+	_, err := b.bindFields(req, out, fieldsOff)
+	return err
+}
+
+// BindWithFields parses the request body and returns the paths it read.
+func (b *FormBinding) BindWithFields(req *fasthttp.Request, out any) (Fields, error) {
+	return b.bindFields(req, out, fieldsOn)
+}
+
+func (b *FormBinding) bindFields(req *fasthttp.Request, out any, track fieldTracking) (Fields, error) {
 	// Callers reaching the binder directly skip Fiber's normalization, and
 	// comparing case-insensitively is not enough: PostArgs and MultipartForm match
 	// the media type and "boundary=" case-sensitively. Guarded — the fold writes.
@@ -52,42 +62,46 @@ func (b *FormBinding) Bind(req *fasthttp.Request, out any) error {
 		mediatype.NormalizeRequestContentType(&req.Header)
 	}
 	if !mediatype.FormCodingAgrees(&req.Header) {
-		return ErrFormContentEncoding
+		return Fields{}, ErrFormContentEncoding
 	}
 
 	// Handle multipart form. Media types are case-insensitive
 	// (RFC 9110 Section 8.3.1), so compare accordingly.
 	if utils.EqualFold(FilterFlags(utils.UnsafeString(req.Header.ContentType())), MIMEMultipartForm) {
-		return b.bindMultipart(req, out)
+		return b.bindMultipart(req, out, track)
 	}
 
 	// PostArgs drains a streamed urlencoded body whatever its size and never reads any other.
 	if mediatype.ParsesPostArgs(req.Header.ContentType()) {
 		if err := bodystream.Buffer(req, b.MaxBodySize); err != nil {
-			return err
+			return Fields{}, err
 		}
 	}
 
 	args := req.PostArgs()
 	data := acquireBindData(out, args.Len())
+	data.track = track
 	defer releaseBindData(data)
 
 	for key, val := range args.All() {
 		k := utils.UnsafeString(key)
 		v := utils.UnsafeString(val)
 		if err := data.bind(b.Name(), out, k, v, b.EnableSplitting, true); err != nil {
-			return err
+			return Fields{}, err
 		}
 	}
 
-	return data.parse(b.Name(), out)
+	if err := data.parse(b.Name(), out); err != nil {
+		return Fields{}, err
+	}
+	return data.fields(), nil
 }
 
-// bindMultipart parses the request body and returns the result.
-func (b *FormBinding) bindMultipart(req *fasthttp.Request, out any) error {
+// bindMultipart parses the request body and returns the paths it read.
+func (b *FormBinding) bindMultipart(req *fasthttp.Request, out any, track fieldTracking) (Fields, error) {
 	multipartForm, err := bodystream.MultipartForm(req, b.MaxBodySize)
 	if err != nil {
-		return err
+		return Fields{}, err
 	}
 
 	// The files are merged into the decoder's view of the source map, so a
@@ -99,6 +113,7 @@ func (b *FormBinding) bindMultipart(req *fasthttp.Request, out any) error {
 		mode = bindMap
 	}
 	data := acquireBindDataMode(mode)
+	data.track = track
 	defer releaseBindData(data)
 
 	for key, values := range multipartForm.Value {
@@ -108,7 +123,7 @@ func (b *FormBinding) bindMultipart(req *fasthttp.Request, out any) error {
 			err = data.bindAll(b.Name(), out, key, values, b.EnableSplitting, true)
 		}
 		if err != nil {
-			return err
+			return Fields{}, err
 		}
 	}
 
@@ -117,15 +132,26 @@ func (b *FormBinding) bindMultipart(req *fasthttp.Request, out any) error {
 
 	for key, headers := range multipartForm.File {
 		if err := bindFiles(files, key, headers); err != nil {
-			return err
+			return Fields{}, err
 		}
+		path, err := bindKey(key, true)
+		if err != nil {
+			return Fields{}, err
+		}
+		data.record(path)
 	}
 
 	if data.mode == bindLast {
 		// A map[string]string keeps no files: parseToMap ignores them too.
-		return data.parse(b.Name(), out)
+		if err := data.parse(b.Name(), out); err != nil {
+			return Fields{}, err
+		}
+		return data.fields(), nil
 	}
-	return parse(b.Name(), out, data.values, files)
+	if err := parse(b.Name(), out, data.values, files); err != nil {
+		return Fields{}, err
+	}
+	return data.fields(), nil
 }
 
 // Reset resets the FormBinding binder.
@@ -189,6 +215,9 @@ func (d *bindData) reset() {
 	clear(d.keys)
 	clear(d.pairValues)
 	d.keys, d.pairValues = d.keys[:0], d.pairValues[:0]
+	clear(d.present)
+	d.present = d.present[:0]
+	d.track = fieldsOff
 }
 
 func acquireFileHeaderMap() map[string][]*multipart.FileHeader {

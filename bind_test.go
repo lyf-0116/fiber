@@ -2075,6 +2075,148 @@ func Test_Bind_All_Query_Precedence(t *testing.T) {
 	require.Equal(t, 5, d.ID)
 }
 
+func Test_Bind_All_Presence(t *testing.T) {
+	t.Parallel()
+	type Nested struct {
+		A int `json:"a" query:"a" header:"a"`
+		B int `json:"b" query:"b" header:"b"`
+	}
+	type Req struct {
+		At      time.Time `json:"at" query:"at"`
+		Profile *Nested   `json:"profile" query:"profile"`
+		Ptr     *int      `json:"ptr" query:"ptr"`
+		Items   []Nested  `json:"items" query:"items"`
+		Nested  Nested    `json:"nested" query:"nested" header:"nested"`
+		Count   int       `json:"count" query:"count" header:"count"`
+	}
+	intPtr := func(value int) *int { return &value }
+
+	for _, tc := range []struct {
+		config *RequestConfig
+		want   *Req
+		name   string
+	}{
+		{
+			name:   "body explicit zero wins over query",
+			config: &RequestConfig{ContentType: MIMEApplicationJSON, Body: []byte(`{"count":0,"nested":{"a":1}}`), Query: "count=7&nested.a=9&nested.b=2"},
+			want:   &Req{Count: 0, Nested: Nested{A: 1, B: 2}},
+		},
+		{
+			name:   "query explicit zero wins over header",
+			config: &RequestConfig{Query: "count=0&nested.a=3", Headers: map[string]string{"count": "7", "nested.b": "4"}},
+			want:   &Req{Count: 0, Nested: Nested{A: 3, B: 4}},
+		},
+		{
+			name:   "body pointer zero wins over query",
+			config: &RequestConfig{ContentType: MIMEApplicationJSON, Body: []byte(`{"ptr":0}`), Query: "ptr=7"},
+			want:   &Req{Ptr: intPtr(0)},
+		},
+		{
+			name:   "nested pointer fields merge by path",
+			config: &RequestConfig{ContentType: MIMEApplicationJSON, Body: []byte(`{"profile":{"a":0}}`), Query: "profile.b=2"},
+			want:   &Req{Profile: &Nested{B: 2}},
+		},
+		{
+			name:   "null pointer blocks lower nested fields",
+			config: &RequestConfig{ContentType: MIMEApplicationJSON, Body: []byte(`{"profile":null}`), Query: "profile.a=2"},
+			want:   &Req{},
+		},
+		{
+			name:   "body time zero wins over query",
+			config: &RequestConfig{ContentType: MIMEApplicationJSON, Body: []byte(`{"at":"0001-01-01T00:00:00Z"}`), Query: "at=2024-01-02T03:04:05Z"},
+			want:   &Req{At: time.Time{}},
+		},
+		{
+			name:   "missing body field falls back to query",
+			config: &RequestConfig{ContentType: MIMEApplicationJSON, Body: []byte(`{"nested":{"b":2}}`), Query: "count=7&nested.a=3"},
+			want:   &Req{Count: 7, Nested: Nested{A: 3, B: 2}},
+		},
+		{
+			name:   "body form zero wins over query",
+			config: &RequestConfig{ContentType: MIMEApplicationForm, Body: []byte("count=0&nested.a=1"), Query: "count=7&nested.a=9&nested.b=2"},
+			want:   &Req{Nested: Nested{A: 1, B: 2}},
+		},
+		{
+			name:   "nested slice fields merge by index",
+			config: &RequestConfig{ContentType: MIMEApplicationJSON, Body: []byte(`{"items":[{"a":0},{"b":2}]}`), Query: "items.0.a=9&items.1.a=3"},
+			want:   &Req{Items: []Nested{{A: 0}, {A: 3, B: 2}}},
+		},
+		{
+			name:   "empty body object blocks lower nested fields",
+			config: &RequestConfig{ContentType: MIMEApplicationJSON, Body: []byte(`{"nested":{}}`), Query: "nested.a=3"},
+			want:   &Req{},
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			c := apptest.Ctx(t, New())
+			tc.config.ApplyTo(c)
+
+			got := new(Req)
+			require.NoError(t, c.Bind().All(got))
+			require.Equal(t, tc.want, got)
+		})
+	}
+}
+
+func Test_Bind_All_Presence_KeepsPreSetValue(t *testing.T) {
+	t.Parallel()
+	type Req struct {
+		Count int `query:"count"`
+	}
+
+	c := apptest.Ctx(t, New())
+	c.Request().URI().SetQueryString("count=0")
+
+	got := &Req{Count: 9}
+	require.NoError(t, c.Bind().All(got))
+	require.Equal(t, 9, got.Count)
+}
+
+func Test_Bind_All_Presence_KeepsDefault(t *testing.T) {
+	t.Parallel()
+	type Req struct {
+		Count int `query:"count,default:5"`
+	}
+
+	c := apptest.Ctx(t, New())
+	got := new(Req)
+	require.NoError(t, c.Bind().All(got))
+	require.Equal(t, 5, got.Count)
+}
+
+func Test_Bind_All_Presence_URIExplicitZero(t *testing.T) {
+	t.Parallel()
+	app := New()
+	app.Get("/items/:count", func(c Ctx) error {
+		var out struct {
+			Count int `uri:"count" query:"count"`
+		}
+		require.NoError(t, c.Bind().All(&out))
+		require.Zero(t, out.Count)
+		return nil
+	})
+
+	apptest.Do(t, app, "/items/0?count=7")
+}
+
+func Test_Bind_All_Presence_ErrorDoesNotCommit(t *testing.T) {
+	t.Parallel()
+	type Req struct {
+		Name string `json:"name"`
+		ID   int    `query:"id"`
+	}
+
+	c := apptest.Ctx(t, New())
+	c.Request().Header.SetContentType(MIMEApplicationJSON)
+	c.Request().SetBody([]byte(`{"name":"from_body"}`))
+	c.Request().URI().SetQueryString("id=notanint")
+
+	got := new(Req)
+	require.Error(t, c.Bind().All(got))
+	require.Zero(t, *got)
+}
+
 func Test_Bind_All_StructValidator(t *testing.T) {
 	t.Parallel()
 	app := New(Config{StructValidator: &structValidator{}})

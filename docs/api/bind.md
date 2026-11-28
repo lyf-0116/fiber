@@ -47,7 +47,11 @@ The binding sources have the following precedence:
 The request body is only included as a binding source when the request has both a non-empty body **and** a non-empty `Content-Type` header. Without a `Content-Type` the body is not read, so a streamed body stays available to [`BodyStream`](./ctx.md#bodystream).
 :::
 
-Each source fills only the top-level fields of `out` that are still at their zero value, so the first source in the order that provides a non-zero value for a field wins. A non-zero value you set on `out` before the call is never overwritten. A zero one counts as unset, so a source can fill it, and a zero value from an earlier source (`0`, `""`, `false`) does not stop a later source from filling the field. A nested struct, slice or map that an earlier source set, even partly, is kept as a whole, so a later source cannot fill its remaining zero fields. A configured [`StructValidator`](#validation) runs once, on the merged struct.
+Each source records the field paths it actually provided, including explicit zero values (`0`, `""`, `false`, a nil pointer, or a zero `time.Time`). The first source in the order that provides a path wins it, even when its value is zero, so a lower-priority source cannot replace an explicit zero. A path a source does not provide falls through to the next source.
+
+Nested structs and slices merge by path rather than as a whole: one source can set `profile.name` while a lower-priority source fills `profile.age`, and indexed slice elements merge the same way. Providing an object or array as a whole, including an empty one, claims that entire subtree. A non-zero top-level value you set on `out` before the call is still never overwritten.
+
+`All` binds every source into a scratch value and commits it to `out` only after all sources, and the [`StructValidator`](#validation), succeed. If a source fails, `out` is left unchanged. The validator runs once, on the merged value.
 
 `out` must be a non-nil pointer to a struct. Anything else, such as a map, returns `fiber.ErrUnprocessableEntity`. If a source fails to bind, `All` stops and returns that error without trying the remaining sources.
 

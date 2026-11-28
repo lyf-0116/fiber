@@ -14,6 +14,13 @@ const (
 	bindingCookie     = "cookie"
 )
 
+type fieldTracking uint8
+
+const (
+	fieldsOff fieldTracking = iota
+	fieldsOn
+)
+
 // Binder errors
 var (
 	ErrSuitableContentNotFound = errors.New("binder: suitable content not found to parse body")

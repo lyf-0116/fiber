@@ -21,6 +21,14 @@ func (b *CBORBinding) Bind(body []byte, out any) error {
 	return b.CBORDecoder(body, out)
 }
 
+// BindWithFields parses the request body as CBOR and returns the paths it read.
+func (b *CBORBinding) BindWithFields(body []byte, out any) (Fields, error) {
+	if err := b.Bind(body, out); err != nil {
+		return Fields{}, err
+	}
+	return decodedFields(b.CBORDecoder, body), nil
+}
+
 // Reset resets the CBORBinding binder.
 func (b *CBORBinding) Reset() {
 	b.CBORDecoder = nil

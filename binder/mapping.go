@@ -1041,6 +1041,8 @@ type bindData struct {
 	// last is the last value filed under each key, for a map[string]string
 	// destination
 	last map[string]string
+	// present is every normalized key this source provided.
+	present []string
 	// seen is the names a source whose first value wins has filed past the
 	// first len(few), see firstOf
 	seen map[string]struct{}
@@ -1050,6 +1052,8 @@ type bindData struct {
 	keys, pairValues []string
 	nFew             int
 	mode             bindMode
+	// track says whether the bind reports the paths in present.
+	track fieldTracking
 }
 
 // bindMode is how a bindData keeps what is filed in it.
@@ -1103,6 +1107,20 @@ func (d *bindData) parse(aliasTag string, out any) error {
 	}
 }
 
+// fields returns the paths the bind read, copied out of the pooled bindData.
+func (d *bindData) fields() Fields {
+	if len(d.present) == 0 {
+		return Fields{Known: true}
+	}
+	return Fields{Paths: slices.Clone(d.present), Known: true}
+}
+
+func (d *bindData) record(key string) {
+	if d.track == fieldsOn {
+		d.present = append(d.present, key)
+	}
+}
+
 // bind files value under key: a key in bracket notation is rewritten to dots
 // first when supportBracketNotation is set, and a comma-separated value is
 // split when splitting is on and the key names a slice.
@@ -1135,6 +1153,7 @@ func (d *bindData) bindValues(aliasTag string, out any, key string, values []str
 	if err != nil {
 		return err
 	}
+	d.record(key)
 	if _, filed := d.values[key]; !filed && len(values) > 0 &&
 		(!enableSplitting || !slices.ContainsFunc(values, hasComma)) {
 		// Clipped, so that a later append for the same key copies the slice.
@@ -1228,6 +1247,7 @@ func (d *bindData) filedNames() int {
 
 // add appends value to the values of key.
 func (d *bindData) add(key, value string) {
+	d.record(key)
 	switch d.mode {
 	case bindPairs:
 		d.keys = append(d.keys, key)

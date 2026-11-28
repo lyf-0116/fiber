@@ -23,6 +23,14 @@ func (b *MsgPackBinding) Bind(body []byte, out any) error {
 	return b.MsgPackDecoder(body, out)
 }
 
+// BindWithFields parses the request body as MsgPack and returns the paths it read.
+func (b *MsgPackBinding) BindWithFields(body []byte, out any) (Fields, error) {
+	if err := b.Bind(body, out); err != nil {
+		return Fields{}, err
+	}
+	return decodedFields(b.MsgPackDecoder, body), nil
+}
+
 // Reset resets the MsgPackBinding binder.
 func (b *MsgPackBinding) Reset() {
 	b.MsgPackDecoder = nil
