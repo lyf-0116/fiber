@@ -37,7 +37,17 @@ func newCRCTable(poly uint32) *crcTable {
 //
 // It does not allocate and only reads t, so it is safe for concurrent use.
 func (t *crcTable) checksum(p []byte) uint32 {
-	crc := ^uint32(0)
+	return crcFinish(t.update(crcInit(), p))
+}
+
+// crcInit returns the initial CRC state (all ones).
+func crcInit() uint32 { return ^uint32(0) }
+
+// update folds every byte of p into the running crc state and returns it. It is
+// safe to call repeatedly with consecutive chunks of one stream: the sub-eight
+// tail of each chunk is consumed by the byte-at-a-time step, so no byte is held
+// back or counted twice.
+func (t *crcTable) update(crc uint32, p []byte) uint32 {
 	for len(p) >= 8 {
 		crc ^= binary.LittleEndian.Uint32(p)
 		crc = t[7][crc&0xff] ^ t[6][crc>>8&0xff] ^ t[5][crc>>16&0xff] ^ t[4][crc>>24] ^
@@ -47,5 +57,8 @@ func (t *crcTable) checksum(p []byte) uint32 {
 	for _, b := range p {
 		crc = t[0][(crc^uint32(b))&0xff] ^ (crc >> 8)
 	}
-	return ^crc
+	return crc
 }
+
+// crcFinish complements the running state, as the CRC convention requires.
+func crcFinish(crc uint32) uint32 { return ^crc }

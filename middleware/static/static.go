@@ -23,6 +23,7 @@ import (
 	"github.com/gofiber/fiber/v3/internal/fspath"
 	"github.com/gofiber/fiber/v3/internal/urlnorm"
 	"github.com/gofiber/fiber/v3/internal/wiretarget"
+	"github.com/gofiber/fiber/v3/middleware/etag"
 )
 
 var ErrInvalidPath = errors.New("invalid path")
@@ -67,6 +68,74 @@ type fileServer struct {
 	browse        bool
 	invalid       bool // the fs.FS root cannot be opened, so no path names a file
 	unrouted      bool // no route runs, so the whole path stands for the route prefix
+}
+
+// stampRangeValidator puts the served file's strong entity-tag on the response
+// before the byte-range wrapper judges an If-Range that carries one. The etag
+// middleware derives that tag from the whole 200 body only after this handler
+// returns and skips 206, so without the stamp a resume carrying the tag the
+// client got from the full response never matches the segment's response and
+// the wrapper downgrades the request to the whole file. The value is the same
+// "<size>-<crc32>" token etag.Generate writes for the full body, so the full
+// response's validator and the cache entries that key on it are unchanged.
+//
+// Only a strong entity-tag If-Range needs the hash; a date is judged from the
+// file's Last-Modified and a weak tag can never match (RFC 9110 §13.1.5). A
+// read failure leaves the response without the stamp, so the wrapper falls
+// back to its date rules and its whole-file answer rather than failing.
+func (s *fileServer) stampRangeValidator(fctx *fasthttp.RequestCtx, rwPath []byte) {
+	ifRange := utils.TrimSpace(fctx.Request.Header.Peek(fasthttp.HeaderIfRange))
+	if len(ifRange) == 0 || ifRange[0] != '"' {
+		return
+	}
+	// A validator a middleware or handler put on the response before static wins:
+	// the range wrapper already matches If-Range against it (the SendFile contract).
+	if len(fctx.Response.Header.Peek(fasthttp.HeaderETag)) > 0 {
+		return
+	}
+	tag, err := s.fileStrongETag(rwPath)
+	if err != nil || len(tag) == 0 {
+		return
+	}
+	fctx.Response.Header.SetBytesV(fasthttp.HeaderETag, tag)
+}
+
+// fileStrongETag streams the named file through the ETag checksum. path is the
+// rewrite path the file server opens: a slash-led name below the disk root, or
+// the fs.FS-relative name with the configured subdirectory prefix.
+func (s *fileServer) fileStrongETag(path []byte) ([]byte, error) {
+	// The rewrite path keeps the trailing slash requestPath adds so a directory
+	// index is served without a redirect; the file server strips it before opening
+	// (fasthttp pathToFilePath). Strip it here too, or opening a file name ends in
+	// ENOTDIR.
+	name := strings.TrimRight(utils.UnsafeString(path), "/")
+	var file fs.File
+	var err error
+	switch {
+	case s.fsys != nil:
+		if name != "" && name[0] == '/' {
+			name = name[1:]
+		}
+		if name == "" {
+			name = "."
+		}
+		file, err = s.fsys.Open(name)
+	case s.rootIsFile:
+		file, err = os.Open(s.root)
+	default:
+		// Join cleans the slash-led rewrite name (its trailing slash was trimmed
+		// above) inside the configured root. The name is rw.path after fspath.Valid
+		// and fspath.Aliased, the same rewrite the file server opens; the handle is
+		// read-only and only hashes the bytes for the resume validator.
+		file, err = os.Open(filepath.Join(s.root, name)) //nolint:gosec // G304: validated rewrite path inside the configured root
+	}
+	if err != nil {
+		return nil, fmt.Errorf("static: open range validator %q: %w", path, err)
+	}
+	defer func() {
+		_ = file.Close() //nolint:errcheck // read-only handle close is not actionable
+	}()
+	return etag.GenerateReader(file)
 }
 
 // fileServerKey identifies a file server: the decoding mode and the compressed
@@ -439,6 +508,13 @@ func New(root string, cfg ...Config) fiber.Handler {
 
 		if valid {
 			fctx.SetUserValue(rewriteKey{}, rw)
+
+			// The range wrapper judges If-Range against the response validators; give it
+			// the file's strong tag before the file server answers, so an ETag resume
+			// keeps its 206 instead of being rebuilt as the whole file.
+			if config.ByteRange {
+				server.stampRangeValidator(fctx, rw.path)
+			}
 
 			// fasthttp caches a listing under the routed path but writes its links from
 			// the request URI, which reads "/pub/..%2F..%2Fx/.." as "/x/", not "/pub/"

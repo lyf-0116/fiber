@@ -571,6 +571,20 @@ func New(config ...Config) fiber.Handler {
 			return c.Next()
 		}
 
+		// This cache stores and replays whole representations and does not synthesize
+		// ranges: a 206 is never stored (cacheableStatusCodes), but a cached 200 would
+		// otherwise be replayed verbatim to a Range request, answering a resume with the
+		// whole file and 200 and sending the progress bar back to zero. Forward every
+		// Range-bearing request to the handler, whose range and If-Range rules own the
+		// segment; the full entry stays cached for ordinary GETs (RFC 9111 §3.3).
+		if len(c.Request().Header.Peek(fiber.HeaderRange)) > 0 {
+			c.Set(cfg.CacheHeader, cacheUnreachable)
+			if reqDirectives.onlyIfCached {
+				return c.SendStatus(fiber.StatusGatewayTimeout)
+			}
+			return c.Next()
+		}
+
 		// A key generator may read the body (QUERY), and only a declared length bounds a streamed one;
 		// otherwise the stream is left to the handler, or answered 504 under only-if-cached.
 		// MaxRequestBodySize is BodyLimit, read without copying Config.

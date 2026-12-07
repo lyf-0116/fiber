@@ -1,6 +1,9 @@
 package etag
 
 import (
+	"errors"
+	"fmt"
+	"io"
 	"math"
 	"slices"
 
@@ -28,12 +31,46 @@ func Generate(body []byte) []byte {
 	bb := bytebufferpool.Get()
 	defer bytebufferpool.Put(bb)
 	b := bb.B[:0]
-	b = append(b, '"')
-	b = appendUint(b, uint32(len(body))) // #nosec G115 -- length checked above
-	b = append(b, '-')
-	b = appendUint(b, crc32q.checksum(body))
-	b = append(b, '"')
+	b = appendStrongETag(b, uint32(len(body)), crc32q.checksum(body)) // #nosec G115 -- length checked above
 	return slices.Clone(b)
+}
+
+// GenerateReader returns the strong ETag Generate would assign to the bytes read
+// from r, streaming them through the same CRC without buffering the whole body.
+// It reads until EOF. It returns a nil tag without an error when the stream is
+// longer than uint32 bytes, the same size limit Generate places on a body.
+func GenerateReader(r io.Reader) ([]byte, error) {
+	crc := crcInit()
+	var length uint64
+	buf := make([]byte, 64<<10)
+	for {
+		n, err := r.Read(buf)
+		if n > 0 {
+			crc = crc32q.update(crc, buf[:n])
+			length += uint64(n)
+		}
+		if err != nil {
+			if errors.Is(err, io.EOF) {
+				break
+			}
+			return nil, fmt.Errorf("etag: read checksum stream: %w", err)
+		}
+	}
+	if length > math.MaxUint32 {
+		return nil, nil
+	}
+	return appendStrongETag(nil, uint32(length), crcFinish(crc)), nil // #nosec G115 -- length checked above
+}
+
+// appendStrongETag appends the "<length>-<crc>" strong entity tag to dst, the
+// form every Fiber strong ETag uses so headers and the cache keep one value.
+func appendStrongETag(dst []byte, length, checksum uint32) []byte {
+	dst = append(dst, '"')
+	dst = appendUint(dst, length)
+	dst = append(dst, '-')
+	dst = appendUint(dst, checksum)
+	dst = append(dst, '"')
+	return dst
 }
 
 // GenerateWeak returns a weak ETag for body.

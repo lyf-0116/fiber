@@ -40,7 +40,7 @@ The middleware caches these status codes:
 - `414: URI Too Long`
 - `501: Not Implemented`
 
-Responses with other status codes result in an `unreachable` cache status. A `206 Partial Content` response is never stored either: the middleware does not understand range requests, so a stored partial body would be replayed to clients asking for the whole representation (RFC 9111 §3.3).
+Responses with other status codes result in an `unreachable` cache status. A `206 Partial Content` response is never stored either: the middleware does not understand range requests, so a stored partial body would be replayed to clients asking for the whole representation (RFC 9111 §3.3). A request carrying a `Range` header bypasses the cache entirely (`X-Cache: unreachable`) and is forwarded to the handler: a cached whole `200` must not be replayed as the answer to a segment request, which would restart a resumable download from zero. The cached whole representation stays available to ordinary `GET` requests. A `Range` request with `Cache-Control: only-if-cached` is answered `504 Gateway Timeout`, since this cache holds no range representation.
 
 For more about cacheable status codes and RFC 7231, see:
 
